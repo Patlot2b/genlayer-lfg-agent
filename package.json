@@ -1,0 +1,14 @@
+{
+  "name": "genlayer-lfg-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LFG - GenLayer task discovery and verification assistant",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "check": "node --check src/index.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
