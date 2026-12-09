@@ -1,10 +1,11 @@
+import "dotenv/config";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const MCP_URL =
   process.env.GENLAYER_PORTAL_MCP_URL ??
   "https://points-admin.genlayer.foundation/api/v1/agents/mcp/";
-const EXPECTED_AGENT_ID = Number(process.env.GENLAYER_EXPECTED_AGENT_ID ?? "1342");
+const EXPECTED_AGENT_ID = Number(process.env.GENLAYER_EXPECTED_AGENT_ID ?? "1741");
 const API_KEY = process.env.GENLAYER_PORTAL_API_KEY;
 
 function print(value) {
@@ -38,7 +39,7 @@ async function connect() {
   });
 
   const client = new Client(
-    { name: "genlayer-lfg-agent", version: "0.2.0" },
+    { name: "genlayer-lfg-agent", version: "0.2.1" },
     { capabilities: {} }
   );
 
