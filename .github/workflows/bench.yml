@@ -93,13 +93,7 @@ jobs:
               throw new Error("Attempt 3575 is not confirmed as the existing Bench attempt; refusing to send.");
             }
             if (attempt?.tx_hash) {
-              console.log("Attempt already has a transaction hash; refusing to send a duplicate.");
-              const submitted = await call("odyssey_submit_attempt", {
-                attempt_id: attemptId,
-                tx_hash: attempt.tx_hash
-              });
-              console.log("PORTAL_SUBMIT_RESULT:");
-              console.log(JSON.stringify(submitted, null, 2));
+              console.log("Attempt already has a transaction hash; no duplicate send or submit call will be made.");
             } else {
               if (attempt?.status !== "signing") {
                 throw new Error(`Attempt status is ${attempt?.status ?? "unknown"}, not signing; refusing to send.`);
