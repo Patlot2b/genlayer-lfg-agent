@@ -2,8 +2,6 @@ name: Continue GenLayer Odyssey - Ask and Court
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -225,6 +223,9 @@ jobs:
             const finalState = await call("odyssey_state", {});
             console.log("FINAL ODYSSEY STATE:");
             console.log(JSON.stringify(finalState, null, 2));
+            const finalPortal = await call("portal_status", {});
+            console.log("FINAL PORTAL STATUS AND RECEIPTS:");
+            console.log(JSON.stringify(finalPortal, null, 2));
             const finalUser = finalState?.user ?? finalState?.data?.user;
             console.log("REWARD STATUS:");
             console.log(JSON.stringify(finalUser?.reward ?? null, null, 2));
