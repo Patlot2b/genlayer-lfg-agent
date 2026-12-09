@@ -4,12 +4,12 @@ LFG is a GitHub-hosted GenLayer agent workspace. It combines a GitHub Copilot cu
 
 ## Existing account only
 
-- Expected Portal agent ID: `1741`
+- Expected Portal agent ID: `1342`
 - MCP endpoint: `https://points-admin.genlayer.foundation/api/v1/agents/mcp/`
 - Authentication: bearer token from a private runtime secret store
 - No new Portal profile or wallet is created.
 
-The agent must call `portal_status` before acting and stop unless the returned `agent.id` is exactly `1741`.
+The agent must call `portal_status` before acting and stop unless the returned `agent.id` is exactly `1342`.
 
 ## Capabilities
 
@@ -39,7 +39,7 @@ npm install
 npm run status
 ```
 
-The CLI checks the live MCP tool list, calls `portal_status`, and refuses to continue if the returned agent ID is not `1741`.
+The CLI checks the live MCP tool list, calls `portal_status`, and refuses to continue if the returned agent ID is not `1342`.
 
 ## GitHub agent profile
 

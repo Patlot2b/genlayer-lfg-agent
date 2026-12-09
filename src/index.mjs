@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 const MCP_URL =
   process.env.GENLAYER_PORTAL_MCP_URL ??
   "https://points-admin.genlayer.foundation/api/v1/agents/mcp/";
-const EXPECTED_AGENT_ID = Number(process.env.GENLAYER_EXPECTED_AGENT_ID ?? "1741");
+const EXPECTED_AGENT_ID = Number(process.env.GENLAYER_EXPECTED_AGENT_ID ?? "1342");
 const API_KEY = process.env.GENLAYER_PORTAL_API_KEY;
 
 function print(value) {
