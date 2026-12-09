@@ -1,5 +1,6 @@
 name: GenLayer Portal status
 # Re-run verification after credential rotation
+# Triggered after latest user-confirmed secret update
 
 on:
   workflow_dispatch:
