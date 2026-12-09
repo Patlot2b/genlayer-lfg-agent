@@ -1,0 +1,47 @@
+name: GenLayer Portal status
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/portal-status.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  portal-status:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check saved Portal credential and expected profile
+        shell: bash
+        env:
+          GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GENLAYER_PORTAL_API_KEY}" ]; then
+            echo "::error::GENLAYER_PORTAL_API_KEY is missing or unavailable to this workflow."
+            exit 1
+          fi
+
+          http_code="$(curl --silent --show-error \
+            --output portal-status.json \
+            --write-out "%{http_code}" \
+            --header "Authorization: Bearer ${GENLAYER_PORTAL_API_KEY}" \
+            --header "Accept: application/json" \
+            "https://points-admin.genlayer.foundation/api/v1/agents/me/")"
+
+          if [ "$http_code" != "200" ]; then
+            echo "::error::Portal authentication/status request failed (HTTP $http_code)."
+            exit 1
+          fi
+
+          actual_id="$(jq -r '.agent.id // empty' portal-status.json)"
+          if [ "$actual_id" != "1342" ]; then
+            echo "::error::Wrong Portal profile. Expected agent.id=1342; received '${actual_id:-missing}'. Stopping."
+            exit 1
+          fi
+
+          echo "Portal authentication: OK"
+          echo "Verified GenLayer Portal agent ID: $actual_id"
