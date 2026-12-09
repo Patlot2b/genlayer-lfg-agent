@@ -1,4 +1,5 @@
 name: GenLayer Portal status
+# Re-run verification after credential rotation
 
 on:
   workflow_dispatch:
