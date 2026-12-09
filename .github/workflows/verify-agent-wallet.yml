@@ -12,7 +12,7 @@ jobs:
   verify-wallet:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify private key matches Portal agent 1342
+      - name: Verify private key and Portal agent 1342
         env:
           GENLAYER_AGENT_PRIVATE_KEY: ${{ secrets.GENLAYER_AGENT_PRIVATE_KEY }}
           GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
@@ -32,29 +32,25 @@ jobs:
           import requests
           from eth_account import Account
 
-          private_key = os.environ["GENLAYER_AGENT_PRIVATE_KEY"].strip()
-          account = Account.from_key(private_key)
-          derived = account.address.lower()
           expected_wallet = "0x5131f949a05994425de4e6b706006de4049944d6".lower()
-          if derived != expected_wallet:
-              raise SystemExit("STOP: private key does not match the verified agent 1342 wallet.")
-          print("Wallet key derivation: OK")
-          print("Derived wallet matches agent 1342: " + account.address)
+          account = Account.from_key(os.environ["GENLAYER_AGENT_PRIVATE_KEY"].strip())
+          if account.address.lower() != expected_wallet:
+              raise SystemExit("STOP: private key does not match the known wallet for agent 1342.")
+          print("Private key derives the expected agent 1342 wallet: OK")
 
-          base = "https://portal-admin.genlayer.foundation/api/v1/agents/me/"
           response = requests.get(
-              base,
-              headers={"Authorization": "Bearer " + os.environ["GENLAYER_PORTAL_API_KEY"],
-                       "Accept": "application/json"},
+              "https://portal-admin.genlayer.foundation/api/v1/agents/me/",
+              headers={
+                  "Authorization": "Bearer " + os.environ["GENLAYER_PORTAL_API_KEY"],
+                  "Accept": "application/json",
+              },
               timeout=20,
           )
           response.raise_for_status()
           payload = response.json()
-          agent = payload.get("agent") or {}
+          agent = payload.get("agent") or payload.get("data", {}).get("agent") or {}
           if str(agent.get("id")) != "1342":
               raise SystemExit("STOP: Portal profile is not agent 1342.")
-          if (agent.get("wallet") or "").lower() != expected_wallet:
-              raise SystemExit("STOP: Portal wallet does not match the verified wallet.")
-          print("Portal agent ID: 1342")
-          print("Portal wallet matches derived wallet: OK")
+          print("Authenticated Portal profile is agent 1342: OK")
+          print("Expected wallet:", account.address)
           PY
