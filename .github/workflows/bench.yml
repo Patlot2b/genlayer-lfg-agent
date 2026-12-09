@@ -2,6 +2,8 @@ name: GenLayer Odyssey - Bench Stop
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -145,10 +147,26 @@ jobs:
               console.log(JSON.stringify(submitted, null, 2));
             }
 
-            const finalStatus = await call("odyssey_attempt_status", { attempt_id: attemptId });
+            let finalStatus = await call("odyssey_attempt_status", { attempt_id: attemptId });
+            let polls = 0;
+            while (["signing", "submitted"].includes(finalStatus?.status) && polls < 20) {
+              polls += 1;
+              console.log(`Attempt still ${finalStatus.status}; polling again in 15 seconds (${polls}/20).`);
+              await new Promise((resolve) => setTimeout(resolve, 15000));
+              finalStatus = await call("odyssey_attempt_status", { attempt_id: attemptId });
+            }
             console.log("FINAL_BENCH_ATTEMPT_STATUS:");
             console.log(JSON.stringify(finalStatus, null, 2));
-            console.log("Reward is not claimed unless Portal reports a completed Odyssey receipt.");
+
+            const state = await call("odyssey_state", {});
+            console.log("FINAL_ODYSSEY_STATE:");
+            console.log(JSON.stringify(state, null, 2));
+            if (["signing", "submitted"].includes(finalStatus?.status)) {
+              console.log("Still pending after 5 minutes; no additional transaction was sent.");
+            } else {
+              console.log("Bench attempt reached a terminal Portal status.");
+            }
+            console.log("No 50 GLP reward is claimed unless all three Odyssey stops are complete and Portal returns the completion receipt.");
           } finally {
             await mcp.close();
             await transport.close();
