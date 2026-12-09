@@ -69,19 +69,24 @@ jobs:
           };
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-          async function finishStop(trial, input) {
-            console.log(`STARTING ODYSSEY STOP: ${trial}`);
-            const started = await call("odyssey_start_attempt", { trial, ...input });
-            console.log(`START RESULT ${trial}:`);
-            console.log(JSON.stringify(started, null, 2));
-
-            const attemptId = Number(
-              started?.attempt?.id ?? started?.data?.attempt?.id ??
-              started?.id ?? started?.data?.id
-            );
-            if (!Number.isInteger(attemptId)) {
+          async function finishStop(trial, input, existingAttemptId = null) {
+            let attemptId = existingAttemptId;
+            if (!attemptId) {
+              console.log(`STARTING ODYSSEY STOP: ${trial}`);
+              const started = await call("odyssey_start_attempt", { trial, ...input });
+              console.log(`START RESULT ${trial}:`);
+              console.log(JSON.stringify(started, null, 2));
+              attemptId = Number(
+                started?.attempt?.id ?? started?.data?.attempt?.id ??
+                started?.id ?? started?.data?.id
+              );
+            } else {
+              console.log(`RESUMING existing ${trial} attempt ${attemptId}; no new attempt will be created.`);
+            }
+            if (!Number.isInteger(Number(attemptId))) {
               throw new Error(`Portal did not return a numeric attempt id for ${trial}; stopping without retry.`);
             }
+            attemptId = Number(attemptId);
 
             let attempt = await call("odyssey_attempt_status", { attempt_id: attemptId });
             console.log(`INITIAL STATUS ${trial}:`);
@@ -95,8 +100,9 @@ jobs:
               if (String(attempt?.sender ?? "").toLowerCase() !== account.address.toLowerCase()) {
                 throw new Error(`Private-key address mismatch for ${trial}; refusing to sign.`);
               }
+              const expectedMethod = ({ ask: "ask", bench: "rule", court: "court" })[trial];
               if (Number(attempt?.chain_id) !== 61999 || !attempt?.contract_address ||
-                  attempt?.method !== "rule" || !Array.isArray(attempt?.args)) {
+                  !expectedMethod || attempt?.method !== expectedMethod || !Array.isArray(attempt?.args)) {
                 throw new Error(`Portal returned unexpected transaction details for ${trial}; refusing to sign.`);
               }
 
@@ -184,10 +190,12 @@ jobs:
               if (Number(state?.user?.attempts_left_today) <= 0) {
                 throw new Error("No Odyssey attempts left today; not starting Ask.");
               }
+              const current = state?.user?.current_attempt;
+              const resumeId = current?.trial === "ask" ? Number(current.id) : 3582;
               await finishStop("ask", {
                 source: "wikipedia:Internet",
                 question: "According to this article, what is the Internet, and how do packet switching and TCP/IP help it work?"
-              });
+              }, resumeId);
             } else {
               console.log("Ask stop already completed; skipping.");
             }
