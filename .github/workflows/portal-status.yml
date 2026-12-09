@@ -59,3 +59,5 @@ jobs:
 
           echo "Portal authentication: OK"
           echo "Verified GenLayer Portal agent ID: $actual_id"
+          echo "Available Portal tasks and recent receipts:"
+          jq -c '{tasks:(.tasks // []), locked_tasks:(.locked_tasks // []), receipts:(.receipts // [])}' portal-status.json
