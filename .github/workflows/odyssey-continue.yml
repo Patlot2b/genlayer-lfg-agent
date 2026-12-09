@@ -1,0 +1,229 @@
+name: Continue GenLayer Odyssey - Ask and Court
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genlayer-odyssey-continue-1342
+  cancel-in-progress: false
+
+jobs:
+  odyssey-continue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
+      GENLAYER_AGENT_PRIVATE_KEY: ${{ secrets.GENLAYER_AGENT_PRIVATE_KEY }}
+      GENLAYER_EXPECTED_AGENT_ID: "1342"
+      GENLAYER_PORTAL_MCP_URL: "https://portal-admin.genlayer.foundation/api/v1/agents/mcp/"
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Portal MCP and GenLayer SDK
+        run: npm install --no-save --ignore-scripts @modelcontextprotocol/sdk@^1.12.1 genlayer-js@2.2.0
+
+      - name: Complete remaining free Odyssey stops (Ask, then Odyssey Court)
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+          import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+          import { createAccount, createClient } from "genlayer-js";
+          import { studionet } from "genlayer-js/chains";
+
+          const apiKey = process.env.GENLAYER_PORTAL_API_KEY;
+          const rawPrivateKey = process.env.GENLAYER_AGENT_PRIVATE_KEY;
+          if (!apiKey) throw new Error("Missing GENLAYER_PORTAL_API_KEY Actions secret.");
+          if (!rawPrivateKey) throw new Error("Missing GENLAYER_AGENT_PRIVATE_KEY Actions secret.");
+
+          const privateKey = rawPrivateKey.startsWith("0x") ? rawPrivateKey : `0x${rawPrivateKey}`;
+          const account = createAccount(privateKey);
+          const transport = new StreamableHTTPClientTransport(
+            new URL(process.env.GENLAYER_PORTAL_MCP_URL),
+            { requestInit: { headers: { Authorization: `Bearer ${apiKey}` } } }
+          );
+          const mcp = new McpClient(
+            { name: "genlayer-odyssey-continue", version: "1.0.0" },
+            { capabilities: {} }
+          );
+
+          const payloadOf = (result) => {
+            if (result?.structuredContent) return result.structuredContent;
+            const block = result?.content?.find((item) => item.type === "text");
+            if (!block?.text) return result;
+            try { return JSON.parse(block.text); }
+            catch { return { text: block.text }; }
+          };
+          const call = async (name, args = {}) => {
+            const result = await mcp.callTool({ name, arguments: args });
+            if (result.isError) throw new Error(`${name} returned an MCP error.`);
+            return payloadOf(result);
+          };
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+          async function finishStop(trial, input) {
+            console.log(`STARTING ODYSSEY STOP: ${trial}`);
+            const started = await call("odyssey_start_attempt", { trial, ...input });
+            console.log(`START RESULT ${trial}:`);
+            console.log(JSON.stringify(started, null, 2));
+
+            const attemptId = Number(
+              started?.attempt?.id ?? started?.data?.attempt?.id ??
+              started?.id ?? started?.data?.id
+            );
+            if (!Number.isInteger(attemptId)) {
+              throw new Error(`Portal did not return a numeric attempt id for ${trial}; stopping without retry.`);
+            }
+
+            let attempt = await call("odyssey_attempt_status", { attempt_id: attemptId });
+            console.log(`INITIAL STATUS ${trial}:`);
+            console.log(JSON.stringify(attempt, null, 2));
+
+            if (attempt?.id !== attemptId || attempt?.trial !== trial) {
+              throw new Error(`Attempt ${attemptId} does not match requested stop ${trial}.`);
+            }
+
+            if (attempt?.status === "signing" && !attempt?.tx_hash) {
+              if (String(attempt?.sender ?? "").toLowerCase() !== account.address.toLowerCase()) {
+                throw new Error(`Private-key address mismatch for ${trial}; refusing to sign.`);
+              }
+              if (Number(attempt?.chain_id) !== 61999 || !attempt?.contract_address ||
+                  attempt?.method !== "rule" || !Array.isArray(attempt?.args)) {
+                throw new Error(`Portal returned unexpected transaction details for ${trial}; refusing to sign.`);
+              }
+
+              const funding = await call("odyssey_fund_wallet", {});
+              console.log(`FAUCET RESULT ${trial}:`);
+              console.log(JSON.stringify(funding, null, 2));
+
+              if (Number(studionet.id) !== 61999) {
+                throw new Error("GenLayer SDK Studionet chain ID mismatch.");
+              }
+              const client = createClient({ chain: studionet, account });
+              const write = {
+                address: attempt.contract_address,
+                functionName: attempt.method,
+                args: attempt.args,
+                value: 0n
+              };
+              const estimate = await client.estimateTransactionFeesForWrite(write);
+              const txHash = await client.writeContract({
+                ...write,
+                fees: {
+                  distribution: estimate.distribution,
+                  feeValue: estimate.feeValue
+                }
+              });
+              if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+                throw new Error("SDK returned an invalid transaction hash.");
+              }
+              console.log(`REAL_TX_HASH ${trial}: ${txHash}`);
+              const submitted = await call("odyssey_submit_attempt", {
+                attempt_id: attemptId,
+                tx_hash: txHash
+              });
+              console.log(`PORTAL SUBMIT RESULT ${trial}:`);
+              console.log(JSON.stringify(submitted, null, 2));
+            } else if (attempt?.tx_hash) {
+              console.log(`Attempt ${attemptId} already has a transaction hash; not sending another transaction.`);
+            } else if (attempt?.status !== "decided") {
+              throw new Error(`Attempt ${attemptId} is in unexpected status ${attempt?.status}; no blind retry.`);
+            }
+
+            let polls = 0;
+            while (["signing", "submitted"].includes(attempt?.status) && polls < 20) {
+              polls += 1;
+              await sleep(15000);
+              attempt = await call("odyssey_attempt_status", { attempt_id: attemptId });
+              console.log(`POLL ${trial} #${polls}:`);
+              console.log(JSON.stringify(attempt, null, 2));
+            }
+            if (attempt?.status !== "decided") {
+              throw new Error(`Attempt ${attemptId} has not reached decided status; stopping before next stop.`);
+            }
+            console.log(`STOP DECIDED: ${trial}; attempt_id=${attemptId}; verdict=${attempt?.result?.verdict ?? "not supplied"}`);
+            return attemptId;
+          }
+
+          try {
+            await mcp.connect(transport);
+            const listed = await mcp.listTools();
+            const names = new Set((listed.tools ?? []).map((tool) => tool.name));
+            for (const name of [
+              "portal_status", "odyssey_state", "odyssey_start_attempt",
+              "odyssey_attempt_status", "odyssey_fund_wallet", "odyssey_submit_attempt"
+            ]) {
+              if (!names.has(name)) throw new Error(`Required Portal MCP tool missing: ${name}`);
+            }
+
+            const portal = await call("portal_status", {});
+            const agent = portal?.agent ?? portal?.data?.agent;
+            const expectedId = Number(process.env.GENLAYER_EXPECTED_AGENT_ID);
+            if (Number(agent?.id) !== expectedId) {
+              throw new Error(`Agent mismatch: expected ${expectedId}, got ${agent?.id ?? "unknown"}.`);
+            }
+            console.log(`Verified Portal agent ID: ${expectedId}`);
+
+            let statePayload = await call("odyssey_state", {});
+            let state = statePayload?.data ?? statePayload;
+            console.log("ODYSSEY STATE BEFORE:");
+            console.log(JSON.stringify(statePayload, null, 2));
+
+            const completed = state?.user?.completed;
+            if (!Array.isArray(completed)) throw new Error("Unexpected odyssey_state response; no attempt started.");
+
+            if (!completed.includes("ask")) {
+              if (Number(state?.user?.attempts_left_today) <= 0) {
+                throw new Error("No Odyssey attempts left today; not starting Ask.");
+              }
+              await finishStop("ask", {
+                source: "wikipedia:Internet",
+                question: "According to this article, what is the Internet, and how do packet switching and TCP/IP help it work?"
+              });
+            } else {
+              console.log("Ask stop already completed; skipping.");
+            }
+
+            statePayload = await call("odyssey_state", {});
+            state = statePayload?.data ?? statePayload;
+            if (!Array.isArray(state?.user?.completed)) throw new Error("Could not verify Ask completion state.");
+            if (!state.user.completed.includes("ask")) {
+              throw new Error("Portal has not marked Ask complete; not starting Court.");
+            }
+
+            if (!state.user.completed.includes("court")) {
+              if (Number(state?.user?.attempts_left_today) <= 0) {
+                throw new Error("No Odyssey attempts left today; not starting Court.");
+              }
+              await finishStop("court", {
+                case_id: "delivery",
+                side: "claimant",
+                evidence: "The agreement required a one-page summary by Friday. Agent B delivered three pages on Saturday, breaching both the agreed length and deadline. Useful content cannot cure failure to meet the explicit deliverable. Agent A should prevail."
+              });
+            } else {
+              console.log("Court stop already completed; skipping.");
+            }
+
+            const finalState = await call("odyssey_state", {});
+            console.log("FINAL ODYSSEY STATE:");
+            console.log(JSON.stringify(finalState, null, 2));
+            const finalUser = finalState?.user ?? finalState?.data?.user;
+            console.log("REWARD STATUS:");
+            console.log(JSON.stringify(finalUser?.reward ?? null, null, 2));
+            if (Array.isArray(finalUser?.completed) &&
+                ["ask", "bench", "court"].every((stop) => finalUser.completed.includes(stop))) {
+              console.log("All three stops are marked complete by Portal. Verify the explicit Odyssey completion receipt before claiming reward.");
+            }
+          } finally {
+            await mcp.close();
+            await transport.close();
+          }
+          NODE
