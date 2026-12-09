@@ -1,0 +1,116 @@
+name: GenLayer Odyssey - Bench Stop (Draft)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  odyssey-bench-draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
+      GENLAYER_EXPECTED_AGENT_ID: "1342"
+      GENLAYER_PORTAL_MCP_URL: "https://points-admin.genlayer.foundation/api/v1/agents/mcp/"
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install MCP client
+        run: npm install --no-save @modelcontextprotocol/sdk@^1.12.1
+
+      # SAFE PREFLIGHT ONLY:
+      # Calls portal_status, verifies agent 1342, and prints the live inputSchema
+      # for Odyssey tools. It deliberately does NOT call odyssey_start_attempt.
+      - name: Verify profile and inspect live Odyssey schemas
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+          import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+          const key = process.env.GENLAYER_PORTAL_API_KEY;
+          if (!key) throw new Error("Missing GENLAYER_PORTAL_API_KEY GitHub Actions secret.");
+
+          const transport = new StreamableHTTPClientTransport(
+            new URL(process.env.GENLAYER_PORTAL_MCP_URL),
+            { requestInit: { headers: { Authorization: `Bearer ${key}` } } }
+          );
+          const client = new Client(
+            { name: "genlayer-odyssey-bench-draft", version: "0.1.0" },
+            { capabilities: {} }
+          );
+
+          const payloadOf = (result) => {
+            if (result?.structuredContent) return result.structuredContent;
+            const block = result?.content?.find((item) => item.type === "text");
+            if (!block?.text) return result;
+            try { return JSON.parse(block.text); }
+            catch { return { text: block.text }; }
+          };
+
+          try {
+            await client.connect(transport);
+            const listed = await client.listTools();
+            const tools = listed.tools ?? [];
+            const statusTool = tools.find((tool) => tool.name === "portal_status");
+            if (!statusTool) throw new Error("portal_status tool is missing.");
+
+            const statusResult = await client.callTool({
+              name: "portal_status",
+              arguments: {}
+            });
+            if (statusResult.isError) throw new Error("portal_status failed.");
+
+            const status = payloadOf(statusResult);
+            const agent = status?.agent ?? status?.data?.agent;
+            const actualId = Number(agent?.id);
+            const expectedId = Number(process.env.GENLAYER_EXPECTED_AGENT_ID);
+
+            if (!Number.isInteger(actualId)) {
+              throw new Error("Could not read agent.id from portal_status.");
+            }
+            if (actualId !== expectedId) {
+              throw new Error(`Agent mismatch: expected ${expectedId}, got ${actualId}. Stopping.`);
+            }
+
+            console.log(`Verified Portal agent ID: ${actualId}`);
+
+            const odysseyTools = tools.filter((tool) =>
+              /odyssey/i.test(tool.name + " " + (tool.description ?? ""))
+            );
+            for (const name of ["odyssey_state", "odyssey_start_attempt"]) {
+              if (!odysseyTools.some((tool) => tool.name === name)) {
+                console.log(`MISSING TOOL: ${name}`);
+              }
+            }
+
+            console.log("LIVE ODYSSEY TOOL SCHEMAS (read-only discovery):");
+            console.log(JSON.stringify(odysseyTools.map((tool) => ({
+              name: tool.name,
+              description: tool.description ?? null,
+              inputSchema: tool.inputSchema ?? null
+            })), null, 2));
+
+            console.log("DRAFT STATUS: preflight only; no Odyssey attempt was started.");
+          } finally {
+            await client.close();
+            await transport.close();
+          }
+          NODE
+
+      # TODO (do not uncomment until live schemas and stop instructions are confirmed):
+      # 1. Add exact arguments for odyssey_state from its live inputSchema.
+      # 2. Determine the documented call/sequence for the "bench" stop.
+      # 3. Add the exact bench-stop tool call and its validated arguments.
+      # 4. Poll the documented Odyssey state/attempt status until terminal.
+      # 5. Report only an actual Portal receipt; never fabricate proof/hash/receipt.
+      #
+      # PLACEHOLDER:
+      # ODYSSEY_BENCH_ARGUMENTS_JSON: "<FILL ONLY FROM LIVE inputSchema>"
+      #
+      # Safety: do not add Taskmarket, paid actions, wallet signing, or private keys here.
