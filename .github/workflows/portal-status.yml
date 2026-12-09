@@ -60,4 +60,11 @@ jobs:
           echo "Portal authentication: OK"
           echo "Verified GenLayer Portal agent ID: $actual_id"
           echo "Available Portal tasks and recent receipts:"
-          jq -c '{tasks:(.tasks // []), locked_tasks:(.locked_tasks // []), receipts:(.receipts // [])}' portal-status.json
+          jq -c '{agent:.agent, person_x_linked:.person_x_linked, tasks:(.tasks // []), locked_tasks:(.locked_tasks // []), receipts:(.receipts // [])}' portal-status.json
+          curl --silent --show-error \
+            --header "Authorization: Bearer ${GENLAYER_PORTAL_API_KEY}" \
+            --header "Accept: application/json" \
+            "https://points-admin.genlayer.foundation/api/v1/trials/" \
+            --output odyssey-status.json
+          echo "Odyssey state:"
+          jq -c '{user:.user, chain:.chain}' odyssey-status.json
