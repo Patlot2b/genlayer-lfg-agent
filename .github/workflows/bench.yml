@@ -11,9 +11,10 @@ permissions:
 jobs:
   odyssey-bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
+      GENLAYER_AGENT_PRIVATE_KEY: ${{ secrets.GENLAYER_AGENT_PRIVATE_KEY }}
       GENLAYER_EXPECTED_AGENT_ID: "1342"
       GENLAYER_PORTAL_MCP_URL: "https://portal-admin.genlayer.foundation/api/v1/agents/mcp/"
     steps:
@@ -22,25 +23,31 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install MCP client
-        run: npm install --no-save @modelcontextprotocol/sdk@^1.12.1
+      - name: Install Portal MCP and GenLayer SDK
+        run: npm install --no-save @modelcontextprotocol/sdk@^1.12.1 genlayer-js@2.2.0
 
-      - name: Verify agent, inspect Odyssey state, and run Bench only
+      - name: Resume and submit the existing Bench attempt only
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
-          import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+          import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
           import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+          import { createAccount, createClient } from "genlayer-js";
+          import { studionet } from "genlayer-js/chains";
 
-          const key = process.env.GENLAYER_PORTAL_API_KEY;
-          if (!key) throw new Error("Missing GENLAYER_PORTAL_API_KEY GitHub Actions secret.");
+          const apiKey = process.env.GENLAYER_PORTAL_API_KEY;
+          const rawPrivateKey = process.env.GENLAYER_AGENT_PRIVATE_KEY;
+          if (!apiKey) throw new Error("Missing GENLAYER_PORTAL_API_KEY Actions secret.");
+          if (!rawPrivateKey) throw new Error("Missing GENLAYER_AGENT_PRIVATE_KEY Actions secret; no signing attempted.");
 
+          const privateKey = rawPrivateKey.startsWith("0x") ? rawPrivateKey : `0x${rawPrivateKey}`;
+          const account = createAccount(privateKey);
           const transport = new StreamableHTTPClientTransport(
             new URL(process.env.GENLAYER_PORTAL_MCP_URL),
-            { requestInit: { headers: { Authorization: `Bearer ${key}` } } }
+            { requestInit: { headers: { Authorization: `Bearer ${apiKey}` } } }
           );
-          const client = new Client(
-            { name: "genlayer-odyssey-bench", version: "0.2.0" },
+          const mcp = new McpClient(
+            { name: "genlayer-odyssey-bench-runner", version: "0.3.0" },
             { capabilities: {} }
           );
 
@@ -52,70 +59,96 @@ jobs:
             catch { return { text: block.text }; }
           };
           const call = async (name, args = {}) => {
-            const result = await client.callTool({ name, arguments: args });
+            const result = await mcp.callTool({ name, arguments: args });
             if (result.isError) throw new Error(`${name} returned an MCP error.`);
             return payloadOf(result);
           };
 
           try {
-            await client.connect(transport);
-            const listed = await client.listTools();
-            const tools = new Set((listed.tools ?? []).map((tool) => tool.name));
-            for (const name of ["portal_status", "odyssey_state", "odyssey_start_attempt", "odyssey_attempt_status"]) {
-              if (!tools.has(name)) throw new Error(`Required Portal MCP tool missing: ${name}`);
+            await mcp.connect(transport);
+            const listed = await mcp.listTools();
+            const names = new Set((listed.tools ?? []).map((tool) => tool.name));
+            for (const name of ["portal_status", "odyssey_attempt_status", "odyssey_fund_wallet", "odyssey_submit_attempt"]) {
+              if (!names.has(name)) throw new Error(`Required Portal MCP tool missing: ${name}`);
             }
 
-            const status = await call("portal_status", {});
-            const agent = status?.agent ?? status?.data?.agent;
-            const actualId = Number(agent?.id);
+            const portal = await call("portal_status", {});
+            const agent = portal?.agent ?? portal?.data?.agent;
             const expectedId = Number(process.env.GENLAYER_EXPECTED_AGENT_ID);
-            if (!Number.isInteger(actualId) || actualId !== expectedId) {
-              throw new Error(`Agent verification failed: expected ${expectedId}, got ${agent?.id ?? "unknown"}.`);
+            if (Number(agent?.id) !== expectedId) {
+              throw new Error(`Agent mismatch: expected ${expectedId}, got ${agent?.id ?? "unknown"}.`);
             }
-            console.log(`Verified Portal agent ID: ${actualId}`);
+            console.log(`Verified Portal agent ID: ${expectedId}`);
 
-            const statePayload = await call("odyssey_state", {});
-            const state = statePayload?.data ?? statePayload;
-            console.log("ODYSSEY_STATE:");
-            console.log(JSON.stringify(statePayload, null, 2));
+            const attemptId = 3575;
+            const attempt = await call("odyssey_attempt_status", { attempt_id: attemptId });
+            console.log("CURRENT_BENCH_ATTEMPT:");
+            console.log(JSON.stringify(attempt, null, 2));
 
-            const user = state?.user ?? statePayload?.user;
-            if (!user || !Array.isArray(user.completed) || !Number.isInteger(Number(user.attempts_left_today))) {
-              throw new Error("Unexpected odyssey_state shape; refusing to start an attempt.");
+            if (attempt?.id !== attemptId || attempt?.trial !== "bench") {
+              throw new Error("Attempt 3575 is not confirmed as the existing Bench attempt; refusing to send.");
             }
-
-            if (user.completed.includes("bench")) {
-              console.log("Bench stop is already marked complete. No attempt started.");
-              process.exitCode = 0;
-            } else if (Number(user.attempts_left_today) <= 0) {
-              console.log("No Odyssey attempts left today. No attempt started.");
-            } else {
-              const question = "Should cities prioritize building more public parks over expanding roads when land and budgets are limited?";
-              console.log("Starting the free Odyssey Bench stop. No paid task or wallet-signing step is included.");
-              const started = await call("odyssey_start_attempt", {
-                trial: "bench",
-                question
+            if (attempt?.tx_hash) {
+              console.log("Attempt already has a transaction hash; refusing to send a duplicate.");
+              const submitted = await call("odyssey_submit_attempt", {
+                attempt_id: attemptId,
+                tx_hash: attempt.tx_hash
               });
-              console.log("ODYSSEY_START_ATTEMPT_RESULT:");
-              console.log(JSON.stringify(started, null, 2));
-
-              const attemptId = Number(
-                started?.attempt?.id ??
-                started?.data?.attempt?.id ??
-                started?.id ??
-                started?.data?.id
-              );
-              if (!Number.isInteger(attemptId)) {
-                console.log("Attempt response did not expose a numeric attempt id; not guessing one and not retrying.");
-              } else {
-                const attemptStatus = await call("odyssey_attempt_status", { attempt_id: attemptId });
-                console.log("ODYSSEY_ATTEMPT_STATUS:");
-                console.log(JSON.stringify(attemptStatus, null, 2));
-                console.log("No receipt or reward is claimed unless Portal returns an explicit completion receipt.");
+              console.log("PORTAL_SUBMIT_RESULT:");
+              console.log(JSON.stringify(submitted, null, 2));
+            } else {
+              if (attempt?.status !== "signing") {
+                throw new Error(`Attempt status is ${attempt?.status ?? "unknown"}, not signing; refusing to send.`);
               }
+              if (String(attempt?.sender ?? "").toLowerCase() !== account.address.toLowerCase()) {
+                throw new Error("GENLAYER_AGENT_PRIVATE_KEY address does not match Portal attempt sender; refusing to sign.");
+              }
+              if (Number(attempt?.chain_id) !== 61999 || !attempt?.contract_address || attempt?.method !== "rule" || !Array.isArray(attempt?.args)) {
+                throw new Error("Portal attempt transaction details do not match the expected Studionet Bench call.");
+              }
+
+              console.log("Requesting the Studio test-GEN faucet through Portal (no real-money purchase).");
+              const funding = await call("odyssey_fund_wallet", {});
+              console.log("FAUCET_RESULT:");
+              console.log(JSON.stringify(funding, null, 2));
+
+              const chainId = Number(studionet.id);
+              if (chainId !== 61999) throw new Error(`GenLayer SDK studionet chain mismatch: ${chainId}`);
+
+              const client = createClient({ chain: studionet, account });
+              const write = {
+                address: attempt.contract_address,
+                functionName: attempt.method,
+                args: attempt.args,
+                value: 0n
+              };
+              const estimate = await client.estimateTransactionFeesForWrite(write);
+              const txHash = await client.writeContract({
+                ...write,
+                fees: {
+                  distribution: estimate.distribution,
+                  feeValue: estimate.feeValue
+                }
+              });
+              if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+                throw new Error("SDK did not return a valid transaction hash; not submitting fabricated evidence.");
+              }
+              console.log(`SIGNED_AND_BROADCAST_TX_HASH: ${txHash}`);
+
+              const submitted = await call("odyssey_submit_attempt", {
+                attempt_id: attemptId,
+                tx_hash: txHash
+              });
+              console.log("PORTAL_SUBMIT_RESULT:");
+              console.log(JSON.stringify(submitted, null, 2));
             }
+
+            const finalStatus = await call("odyssey_attempt_status", { attempt_id: attemptId });
+            console.log("FINAL_BENCH_ATTEMPT_STATUS:");
+            console.log(JSON.stringify(finalStatus, null, 2));
+            console.log("Reward is not claimed unless Portal reports a completed Odyssey receipt.");
           } finally {
-            await client.close();
+            await mcp.close();
             await transport.close();
           }
           NODE
