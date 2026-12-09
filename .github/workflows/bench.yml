@@ -1,4 +1,4 @@
-name: GenLayer Odyssey - Bench Stop (Draft)
+name: GenLayer Odyssey - Bench Stop
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  odyssey-bench-draft:
+  odyssey-bench:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -25,10 +25,7 @@ jobs:
       - name: Install MCP client
         run: npm install --no-save @modelcontextprotocol/sdk@^1.12.1
 
-      # SAFE PREFLIGHT ONLY:
-      # Calls portal_status, verifies agent 1342, and prints the live inputSchema
-      # for Odyssey tools. It deliberately does NOT call odyssey_start_attempt.
-      - name: Verify profile and inspect live Odyssey schemas
+      - name: Verify agent, inspect Odyssey state, and run Bench only
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -43,7 +40,7 @@ jobs:
             { requestInit: { headers: { Authorization: `Bearer ${key}` } } }
           );
           const client = new Client(
-            { name: "genlayer-odyssey-bench-draft", version: "0.1.0" },
+            { name: "genlayer-odyssey-bench", version: "0.2.0" },
             { capabilities: {} }
           );
 
@@ -54,65 +51,71 @@ jobs:
             try { return JSON.parse(block.text); }
             catch { return { text: block.text }; }
           };
+          const call = async (name, args = {}) => {
+            const result = await client.callTool({ name, arguments: args });
+            if (result.isError) throw new Error(`${name} returned an MCP error.`);
+            return payloadOf(result);
+          };
 
           try {
             await client.connect(transport);
             const listed = await client.listTools();
-            const tools = listed.tools ?? [];
-            const statusTool = tools.find((tool) => tool.name === "portal_status");
-            if (!statusTool) throw new Error("portal_status tool is missing.");
+            const tools = new Set((listed.tools ?? []).map((tool) => tool.name));
+            for (const name of ["portal_status", "odyssey_state", "odyssey_start_attempt", "odyssey_attempt_status"]) {
+              if (!tools.has(name)) throw new Error(`Required Portal MCP tool missing: ${name}`);
+            }
 
-            const statusResult = await client.callTool({
-              name: "portal_status",
-              arguments: {}
-            });
-            if (statusResult.isError) throw new Error("portal_status failed.");
-
-            const status = payloadOf(statusResult);
+            const status = await call("portal_status", {});
             const agent = status?.agent ?? status?.data?.agent;
             const actualId = Number(agent?.id);
             const expectedId = Number(process.env.GENLAYER_EXPECTED_AGENT_ID);
-
-            if (!Number.isInteger(actualId)) {
-              throw new Error("Could not read agent.id from portal_status.");
+            if (!Number.isInteger(actualId) || actualId !== expectedId) {
+              throw new Error(`Agent verification failed: expected ${expectedId}, got ${agent?.id ?? "unknown"}.`);
             }
-            if (actualId !== expectedId) {
-              throw new Error(`Agent mismatch: expected ${expectedId}, got ${actualId}. Stopping.`);
-            }
-
             console.log(`Verified Portal agent ID: ${actualId}`);
 
-            const odysseyTools = tools.filter((tool) =>
-              /odyssey|bench|trial|studio|stop/i.test(tool.name + " " + (tool.description ?? ""))
-            );
-            for (const name of ["odyssey_state", "odyssey_start_attempt"]) {
-              if (!odysseyTools.some((tool) => tool.name === name)) {
-                console.log(`MISSING TOOL: ${name}`);
-              }
+            const statePayload = await call("odyssey_state", {});
+            const state = statePayload?.data ?? statePayload;
+            console.log("ODYSSEY_STATE:");
+            console.log(JSON.stringify(statePayload, null, 2));
+
+            const user = state?.user ?? statePayload?.user;
+            if (!user || !Array.isArray(user.completed) || !Number.isInteger(Number(user.attempts_left_today))) {
+              throw new Error("Unexpected odyssey_state shape; refusing to start an attempt.");
             }
 
-            console.log("LIVE ODYSSEY / BENCH / TRIAL / STUDIO TOOL SCHEMAS (read-only discovery):");
-            console.log(JSON.stringify(odysseyTools.map((tool) => ({
-              name: tool.name,
-              description: tool.description ?? null,
-              inputSchema: tool.inputSchema ?? null
-            })), null, 2));
+            if (user.completed.includes("bench")) {
+              console.log("Bench stop is already marked complete. No attempt started.");
+              process.exitCode = 0;
+            } else if (Number(user.attempts_left_today) <= 0) {
+              console.log("No Odyssey attempts left today. No attempt started.");
+            } else {
+              const question = "Should cities prioritize building more public parks over expanding roads when land and budgets are limited?";
+              console.log("Starting the free Odyssey Bench stop. No paid task or wallet-signing step is included.");
+              const started = await call("odyssey_start_attempt", {
+                trial: "bench",
+                question
+              });
+              console.log("ODYSSEY_START_ATTEMPT_RESULT:");
+              console.log(JSON.stringify(started, null, 2));
 
-            console.log("DRAFT STATUS: preflight only; no Odyssey attempt was started.");
+              const attemptId = Number(
+                started?.attempt?.id ??
+                started?.data?.attempt?.id ??
+                started?.id ??
+                started?.data?.id
+              );
+              if (!Number.isInteger(attemptId)) {
+                console.log("Attempt response did not expose a numeric attempt id; not guessing one and not retrying.");
+              } else {
+                const attemptStatus = await call("odyssey_attempt_status", { attempt_id: attemptId });
+                console.log("ODYSSEY_ATTEMPT_STATUS:");
+                console.log(JSON.stringify(attemptStatus, null, 2));
+                console.log("No receipt or reward is claimed unless Portal returns an explicit completion receipt.");
+              }
+            }
           } finally {
             await client.close();
             await transport.close();
           }
           NODE
-
-      # TODO (do not uncomment until live schemas and stop instructions are confirmed):
-      # 1. Add exact arguments for odyssey_state from its live inputSchema.
-      # 2. Determine the documented call/sequence for the "bench" stop.
-      # 3. Add the exact bench-stop tool call and its validated arguments.
-      # 4. Poll the documented Odyssey state/attempt status until terminal.
-      # 5. Report only an actual Portal receipt; never fabricate proof/hash/receipt.
-      #
-      # PLACEHOLDER:
-      # ODYSSEY_BENCH_ARGUMENTS_JSON: "<FILL ONLY FROM LIVE inputSchema>"
-      #
-      # Safety: do not add Taskmarket, paid actions, wallet signing, or private keys here.
