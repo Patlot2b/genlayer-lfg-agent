@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: genlayer-odyssey-bench-1342
+  cancel-in-progress: false
+
 jobs:
   odyssey-bench:
     runs-on: ubuntu-latest
@@ -24,7 +28,7 @@ jobs:
           node-version: "20"
 
       - name: Install Portal MCP and GenLayer SDK
-        run: npm install --no-save @modelcontextprotocol/sdk@^1.12.1 genlayer-js@2.2.0
+        run: npm install --no-save --ignore-scripts @modelcontextprotocol/sdk@^1.12.1 genlayer-js@2.2.0
 
       - name: Resume and submit the existing Bench attempt only
         run: |
