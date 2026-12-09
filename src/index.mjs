@@ -1,34 +1,101 @@
-const SKILL_URL =
-  process.env.GENLAYER_AGENT_SKILL_URL ??
-  "https://points-admin.genlayer.foundation/api/v1/agents/skill.md";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-async function main() {
-  console.log("LFG — GenLayer Task Assistant");
-  console.log("Loading official agent instructions:", SKILL_URL);
+const MCP_URL =
+  process.env.GENLAYER_PORTAL_MCP_URL ??
+  "https://points-admin.genlayer.foundation/api/v1/agents/mcp/";
+const EXPECTED_AGENT_ID = Number(process.env.GENLAYER_EXPECTED_AGENT_ID ?? "1342");
+const API_KEY = process.env.GENLAYER_PORTAL_API_KEY;
 
-  const response = await fetch(SKILL_URL, {
-    headers: { accept: "text/markdown, text/plain;q=0.9, */*;q=0.1" },
-    signal: AbortSignal.timeout(20_000),
-  });
+function print(value) {
+  console.log(JSON.stringify(value, null, 2));
+}
 
-  if (!response.ok) {
-    throw new Error(`Could not load official instructions (HTTP ${response.status}).`);
+function extractPayload(result) {
+  if (result?.structuredContent) return result.structuredContent;
+  const textBlock = result?.content?.find((item) => item.type === "text");
+  if (textBlock?.text) {
+    try {
+      return JSON.parse(textBlock.text);
+    } catch {
+      return { text: textBlock.text };
+    }
+  }
+  return result;
+}
+
+async function connect() {
+  if (!API_KEY) {
+    throw new Error(
+      "Missing GENLAYER_PORTAL_API_KEY. Add the existing profile's key to your private runtime secret store; do not paste it into chat or commit it."
+    );
   }
 
-  const skill = await response.text();
-  if (!skill.trim()) throw new Error("Official instructions were empty.");
+  const transport = new StreamableHTTPClientTransport(new URL(MCP_URL), {
+    requestInit: {
+      headers: { Authorization: `Bearer ${API_KEY}` },
+    },
+  });
 
-  console.log("\n--- OFFICIAL GENLAYER AGENT INSTRUCTIONS ---\n");
-  console.log(skill);
-  console.log("\n--- END OF INSTRUCTIONS ---");
-  console.log(
-    "\nSafety: LFG does not submit transactions, sign messages, expose credentials, " +
-    "or claim GLP rewards. Those capabilities must be implemented only after " +
-    "the official instructions and authorization requirements are verified."
+  const client = new Client(
+    { name: "genlayer-lfg-agent", version: "0.2.0" },
+    { capabilities: {} }
   );
+
+  await client.connect(transport);
+  return { client, transport };
+}
+
+async function main() {
+  const command = process.argv[2] ?? "status";
+  const { client, transport } = await connect();
+
+  try {
+    const listed = await client.listTools();
+    const tools = listed.tools ?? [];
+
+    if (command === "tools") {
+      print(tools.map(({ name, description }) => ({ name, description })));
+      return;
+    }
+
+    if (command !== "status") {
+      throw new Error("Supported commands: status, tools");
+    }
+
+    const statusTool = tools.find((tool) => tool.name === "portal_status");
+    if (!statusTool) {
+      throw new Error("The connected Portal MCP server does not expose portal_status.");
+    }
+
+    const result = await client.callTool({ name: "portal_status", arguments: {} });
+    if (result.isError) {
+      throw new Error("portal_status returned an error. Check the saved profile credential.");
+    }
+
+    const payload = extractPayload(result);
+    const agent = payload?.agent ?? payload?.data?.agent;
+    const actualId = Number(agent?.id);
+
+    if (!Number.isInteger(actualId)) {
+      throw new Error("Could not verify agent.id from portal_status. No task action was attempted.");
+    }
+
+    if (actualId !== EXPECTED_AGENT_ID) {
+      throw new Error(
+        `Profile mismatch: expected agent ${EXPECTED_AGENT_ID}, received ${actualId}. Stopping without taking action.`
+      );
+    }
+
+    console.log(`Verified GenLayer Portal agent ID: ${actualId}`);
+    print(payload);
+  } finally {
+    await client.close();
+    await transport.close();
+  }
 }
 
 main().catch((error) => {
-  console.error("LFG startup failed:", error.message);
+  console.error(`LFG stopped: ${error.message}`);
   process.exitCode = 1;
 });
