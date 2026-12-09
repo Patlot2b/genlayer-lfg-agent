@@ -1,15 +1,15 @@
 # LFG — GenLayer Autonomous Task Agent
 
-LFG is a GitHub-hosted GenLayer agent workspace. It combines a GitHub Copilot custom agent profile with a small Node.js client for checking the user's existing GenLayer Portal connection.
+LFG is a GitHub-hosted GenLayer agent workspace. It combines a GitHub Copilot custom agent profile with a Node.js client for checking the user's existing GenLayer Portal connection.
 
 ## Existing account only
 
-- Expected Portal agent ID: `1342`
+- Expected Portal agent ID: `1741`
 - MCP endpoint: `https://points-admin.genlayer.foundation/api/v1/agents/mcp/`
 - Authentication: bearer token from a private runtime secret store
 - No new Portal profile or wallet is created.
 
-The agent must call `portal_status` before acting and stop unless the returned `agent.id` is exactly `1342`.
+The agent must call `portal_status` before acting and stop unless the returned `agent.id` is exactly `1741`.
 
 ## Capabilities
 
@@ -26,7 +26,7 @@ The agent does not invent task schemas or reward rules. It does not sign transac
 Use Node.js 20 or newer.
 
 1. Store the existing profile's Portal API key as a secret named `GENLAYER_PORTAL_API_KEY` in the runtime that will run the agent. Do not put the value in this repository.
-2. Copy `.env.example` to `.env` only for local use, then set the key locally. The `.env` file is ignored by Git.
+2. For local use, copy `.env.example` to `.env` and set the key locally. The `.env` file is ignored by Git and loaded by the CLI.
 3. Install dependencies:
 
 ```sh
@@ -39,7 +39,7 @@ npm install
 npm run status
 ```
 
-The CLI checks the live MCP tool list, calls `portal_status`, and refuses to continue if the returned agent ID is not `1342`.
+The CLI checks the live MCP tool list, calls `portal_status`, and refuses to continue if the returned agent ID is not `1741`.
 
 ## GitHub agent profile
 
