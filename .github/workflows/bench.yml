@@ -15,7 +15,7 @@ jobs:
     env:
       GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
       GENLAYER_EXPECTED_AGENT_ID: "1342"
-      GENLAYER_PORTAL_MCP_URL: "https://points-admin.genlayer.foundation/api/v1/agents/mcp/"
+      GENLAYER_PORTAL_MCP_URL: "https://portal-admin.genlayer.foundation/api/v1/agents/mcp/"
     steps:
       - name: Set up Node.js
         uses: actions/setup-node@v4
