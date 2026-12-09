@@ -1,14 +1,19 @@
 {
   "name": "genlayer-lfg-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "LFG - GenLayer task discovery and verification assistant",
+  "description": "GitHub agent workspace and Portal MCP client for GenLayer tasks",
   "scripts": {
     "start": "node src/index.mjs",
+    "status": "node src/index.mjs status",
+    "tools": "node src/index.mjs tools",
     "check": "node --check src/index.mjs"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1"
   }
 }
