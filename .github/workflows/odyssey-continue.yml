@@ -100,7 +100,7 @@ jobs:
               if (String(attempt?.sender ?? "").toLowerCase() !== account.address.toLowerCase()) {
                 throw new Error(`Private-key address mismatch for ${trial}; refusing to sign.`);
               }
-              const expectedMethod = ({ ask: "ask", bench: "rule", court: "court" })[trial];
+              const expectedMethod = ({ ask: "ask", bench: "rule", court: "file_case" })[trial];
               if (Number(attempt?.chain_id) !== 61999 || !attempt?.contract_address ||
                   !expectedMethod || attempt?.method !== expectedMethod || !Array.isArray(attempt?.args)) {
                 throw new Error(`Portal returned unexpected transaction details for ${trial}; refusing to sign.`);
@@ -211,11 +211,13 @@ jobs:
               if (Number(state?.user?.attempts_left_today) <= 0) {
                 throw new Error("No Odyssey attempts left today; not starting Court.");
               }
+              const current = state?.user?.current_attempt;
+              const resumeId = current?.trial === "court" ? Number(current.id) : 3584;
               await finishStop("court", {
                 case_id: "delivery",
                 side: "claimant",
                 evidence: "The agreement required a one-page summary by Friday. Agent B delivered three pages on Saturday, breaching both the agreed length and deadline. Useful content cannot cure failure to meet the explicit deliverable. Agent A should prevail."
-              });
+              }, resumeId);
             } else {
               console.log("Court stop already completed; skipping.");
             }
