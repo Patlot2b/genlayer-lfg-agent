@@ -81,7 +81,7 @@ jobs:
             console.log(`Verified Portal agent ID: ${actualId}`);
 
             const odysseyTools = tools.filter((tool) =>
-              /odyssey/i.test(tool.name + " " + (tool.description ?? ""))
+              /odyssey|bench|trial|studio|stop/i.test(tool.name + " " + (tool.description ?? ""))
             );
             for (const name of ["odyssey_state", "odyssey_start_attempt"]) {
               if (!odysseyTools.some((tool) => tool.name === name)) {
@@ -89,7 +89,7 @@ jobs:
               }
             }
 
-            console.log("LIVE ODYSSEY TOOL SCHEMAS (read-only discovery):");
+            console.log("LIVE ODYSSEY / BENCH / TRIAL / STUDIO TOOL SCHEMAS (read-only discovery):");
             console.log(JSON.stringify(odysseyTools.map((tool) => ({
               name: tool.name,
               description: tool.description ?? null,
