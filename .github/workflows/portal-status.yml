@@ -27,12 +27,24 @@ jobs:
             exit 1
           fi
 
-          http_code="$(curl --location --silent --show-error \
+          # Resolve the public deployment redirect without credentials first.
+          redirect_url="$(curl --silent --show-error --output /dev/null \
+            --write-out "%{redirect_url}" \
+            "https://points-admin.genlayer.foundation/api/v1/agents/me/")"
+
+          # Only send the bearer token to the verified GenLayer API destination.
+          expected_url="https://portal-admin.genlayer.foundation/api/v1/agents/me/"
+          if [ "$redirect_url" != "$expected_url" ]; then
+            echo "::error::Unexpected Portal API redirect destination. Refusing to send credentials."
+            exit 1
+          fi
+
+          http_code="$(curl --silent --show-error \
             --output portal-status.json \
             --write-out "%{http_code}" \
             --header "Authorization: Bearer ${GENLAYER_PORTAL_API_KEY}" \
             --header "Accept: application/json" \
-            "https://points-admin.genlayer.foundation/api/v1/agents/me/")"
+            "$expected_url")"
 
           if [ "$http_code" != "200" ]; then
             echo "::error::Portal authentication/status request failed (HTTP $http_code)."
