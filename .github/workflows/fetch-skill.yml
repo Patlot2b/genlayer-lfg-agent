@@ -1,7 +1,9 @@
 name: Fetch Portal Skill
 
 on:
-  workflow_dispatch:
+  workflow_dispatch: 
+  push: 
+   branches: [main]
 
 permissions:
   contents: read
