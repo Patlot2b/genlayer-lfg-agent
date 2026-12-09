@@ -1,0 +1,26 @@
+name: Fetch Portal Skill
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-skill:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and print skill.md
+        env:
+          GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GENLAYER_PORTAL_API_KEY}" ]; then
+            echo "GENLAYER_PORTAL_API_KEY is not configured." >&2
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error \
+            --header "Authorization: Bearer ${GENLAYER_PORTAL_API_KEY}" \
+            "https://portal-admin.genlayer.foundation/api/v1/agents/skill.md"
