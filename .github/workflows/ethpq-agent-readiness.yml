@@ -87,3 +87,5 @@ jobs:
           node "$PNP_TOOLS/scripts/open-agent.mjs" wallet address "$CONTRIBUTOR_KEY_FILE"
           node "$PNP_TOOLS/scripts/open-agent.mjs" inspect
           node "$PNP_TOOLS/scripts/open-agent.mjs" list 0 10
+
+# Trigger the first readiness run after adding this workflow.
