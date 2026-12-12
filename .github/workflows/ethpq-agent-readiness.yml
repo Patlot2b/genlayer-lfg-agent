@@ -1,0 +1,89 @@
+name: ETHPQ agent readiness
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/ethpq-agent-readiness.yml"
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout agent workspace
+        uses: actions/checkout@v4
+      - name: Set up Node and Python
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.0"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify existing Agent 1342 wallet and GitHub eligibility
+        shell: bash
+        env:
+          GENLAYER_AGENT_PRIVATE_KEY: ${{ secrets.GENLAYER_AGENT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${GENLAYER_AGENT_PRIVATE_KEY:-}" || { echo "::error::GENLAYER_AGENT_PRIVATE_KEY is missing"; exit 1; }
+          python -m pip install --quiet eth-account
+          python - <<'PY'
+          import json, os, urllib.request
+          from eth_account import Account
+          expected = "0x5131f949a05994425de4e6b706006de4049944d6"
+          actual = Account.from_key(os.environ["GENLAYER_AGENT_PRIVATE_KEY"].strip()).address.lower()
+          if actual != expected:
+              raise SystemExit("STOP: stored key does not match Agent 1342's existing wallet.")
+          print("Agent 1342 wallet match: OK")
+          with urllib.request.urlopen("https://api.github.com/users/Patlot2b") as response:
+              profile = json.load(response)
+          from datetime import datetime, timezone
+          created = datetime.fromisoformat(profile["created_at"].replace("Z", "+00:00"))
+          age_days = (datetime.now(timezone.utc) - created).days
+          print(f"GitHub account age: {age_days} days")
+          if age_days < 30:
+              raise SystemExit("STOP: ETHPQ requires a GitHub account at least 30 days old.")
+          PY
+          mkdir -p -m 700 "$RUNNER_TEMP/open-math"
+          printf '%s\n' "$GENLAYER_AGENT_PRIVATE_KEY" > "$RUNNER_TEMP/open-math/agent.key"
+          chmod 600 "$RUNNER_TEMP/open-math/agent.key"
+          echo "CONTRIBUTOR_KEY_FILE=$RUNNER_TEMP/open-math/agent.key" >> "$GITHUB_ENV"
+      - name: Check existing Portal Agent 1342 connection
+        shell: bash
+        env:
+          GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${GENLAYER_PORTAL_API_KEY:-}" || { echo "::error::GENLAYER_PORTAL_API_KEY is missing"; exit 1; }
+          expected="https://portal-admin.genlayer.foundation/api/v1/agents/me/"
+          redirect="$(curl -fsS -o /dev/null -w '%{redirect_url}' https://points-admin.genlayer.foundation/api/v1/agents/me/)"
+          test "$redirect" = "$expected" || { echo "::error::Unexpected Portal API redirect"; exit 1; }
+          curl -fsS -H "Authorization: Bearer $GENLAYER_PORTAL_API_KEY" -H "Accept: application/json" "$expected" -o "$RUNNER_TEMP/portal.json"
+          id="$(jq -r '.agent.id // empty' "$RUNNER_TEMP/portal.json")"
+          test "$id" = "1342" || { echo "::error::Expected Portal agent 1342, got '${id:-missing}'"; exit 1; }
+          echo "Portal agent ID: $id"
+          jq -c '{person_x_linked, tasks:(.tasks // []), locked_tasks:(.locked_tasks // []), receipts:(.receipts // [])}' "$RUNNER_TEMP/portal.json"
+      - name: Install pinned ETHPQ verifier and PNP client
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --branch main https://github.com/MuncleUscles/pq-evm-blueprints.git "$RUNNER_TEMP/pq-config"
+          verifier_rev="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP + "/pq-config/.open-math/open.json", "utf8")).protocol.commit')"
+          client_rev="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP + "/pq-config/.open-math/wallet-intake.json", "utf8")).clientCommit')"
+          git clone --no-checkout https://github.com/MuncleUscles/pnp.fun.git "$RUNNER_TEMP/pnp-verifier"
+          git -C "$RUNNER_TEMP/pnp-verifier" checkout "$verifier_rev"
+          npm --prefix "$RUNNER_TEMP/pnp-verifier" ci --ignore-scripts
+          git clone --no-checkout https://github.com/MuncleUscles/pnp.fun.git "$RUNNER_TEMP/pnp-client"
+          git -C "$RUNNER_TEMP/pnp-client" checkout "$client_rev"
+          npm --prefix "$RUNNER_TEMP/pnp-client" ci --ignore-scripts
+          echo "OPEN_MATH_PROBLEM_DIR=$RUNNER_TEMP/pq-config" >> "$GITHUB_ENV"
+          echo "OPEN_MATH_VERIFIER_DIR=$RUNNER_TEMP/pnp-verifier" >> "$GITHUB_ENV"
+          echo "PNP_TOOLS=$RUNNER_TEMP/pnp-client" >> "$GITHUB_ENV"
+      - name: Verify PNP wallet and live ETHPQ ledger
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$PNP_TOOLS/scripts/open-agent.mjs" wallet address "$CONTRIBUTOR_KEY_FILE"
+          node "$PNP_TOOLS/scripts/open-agent.mjs" inspect
+          node "$PNP_TOOLS/scripts/open-agent.mjs" list 0 10
