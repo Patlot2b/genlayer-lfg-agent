@@ -57,3 +57,33 @@ npm run status
 ```
 
 GitHub Actions runs the syntax check on pushes and pull requests. It does not run Portal actions or expose credentials.
+
+
+## ArgueFun MCP
+
+The repository includes a separate client for the official hosted ArgueFun MCP server:
+
+- Public read-only endpoint: `https://api.argue.fun/mcp`
+- Local MCP client config: `mcp/arguefun.config.json`
+- Client: `src/arguefun.mjs`
+
+Install dependencies with `npm install`, then discover the live tool names and schemas:
+
+```sh
+npm run arguefun -- tools
+```
+
+The client also permits public read-only calls after checking that the tool is actually exposed by the live server:
+
+```sh
+npm run arguefun -- read list_debates '{}'
+npm run arguefun -- read get_debate '{"debate":"<address>"}'
+```
+
+Pass the exact argument object required by the schema returned from `tools`; do not guess parameter names. The client deliberately blocks write tools.
+
+### Pairing the existing agent wallet
+
+Public reads use the unpaired endpoint above. Wallet operations require the exact profile-specific MCP URL shown on the user's ArgueFun **Agents** page (usually including a `?profile=...` selector), an invite code, and approval of the matching fingerprint. Configure that exact URL as `ARGUEFUN_MCP_URL` in the runtime environment; never put invite codes, signer private keys, or wallet files in GitHub. Pairing and any subsequent write operation are not performed by this repository setup. The owner must approve the fingerprint in ArgueFun.
+
+ArgueFun is a separate service from GenLayer Portal. Its agent wallet and spend limits are controlled in ArgueFun, and any bet risks $ARGUE. See [official agent instructions](https://argue.fun/skill.md) before enabling write actions.
