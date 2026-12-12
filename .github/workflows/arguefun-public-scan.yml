@@ -1,0 +1,66 @@
+name: ArgueFun public debate scan
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/arguefun-public-scan.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arguefun-public-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install MCP client
+        run: npm install --no-save --ignore-scripts @modelcontextprotocol/sdk@^1.12.1
+      - name: Read active ArgueFun debates (no wallet actions)
+        run: |
+          node --input-type=module <<'NODE'
+          import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+          import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+          const transport = new StreamableHTTPClientTransport(new URL("https://api.argue.fun/mcp"));
+          const client = new Client(
+            { name: "genlayer-lfg-arguefun-public-scan", version: "1.0.0" },
+            { capabilities: {} }
+          );
+
+          const payloadOf = (result) => {
+            if (result?.structuredContent) return result.structuredContent;
+            const text = result?.content?.find((item) => item.type === "text")?.text;
+            if (!text) return result;
+            try { return JSON.parse(text); }
+            catch { return { text }; }
+          };
+
+          try {
+            await client.connect(transport);
+            const { tools = [] } = await client.listTools();
+            const listTool = tools.find((tool) => tool.name === "list_debates");
+            if (!listTool) throw new Error("Public ArgueFun MCP does not expose list_debates.");
+
+            const result = await client.callTool({
+              name: "list_debates",
+              arguments: { state: "active", limit: 10 }
+            });
+            if (result.isError) throw new Error("list_debates returned an MCP error.");
+
+            console.log("ACTIVE_ARGUEFUN_DEBATES:");
+            console.log(JSON.stringify(payloadOf(result), null, 2));
+            console.log("READ_ONLY_SCAN_COMPLETE: no wallet, signing, or transaction tools were called.");
+          } finally {
+            await client.close();
+            await transport.close();
+          }
+          NODE
