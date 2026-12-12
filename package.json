@@ -8,7 +8,8 @@
     "start": "node src/index.mjs",
     "status": "node src/index.mjs status",
     "tools": "node src/index.mjs tools",
-    "check": "node --check src/index.mjs"
+    "check": "node --check src/index.mjs",
+    "arguefun": "node src/arguefun.mjs"
   },
   "engines": {
     "node": ">=20"
