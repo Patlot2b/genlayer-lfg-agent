@@ -22,6 +22,7 @@ jobs:
       GENLAYER_PORTAL_API_KEY: ${{ secrets.GENLAYER_PORTAL_API_KEY }}
       GENLAYER_EXPECTED_AGENT_ID: "1342"
       GENLAYER_PORTAL_MCP_URL: "https://points-admin.genlayer.foundation/api/v1/agents/mcp/"
+      ARGUEFUN_MCP_URL: "https://api.argue.fun/mcp"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,3 +68,5 @@ jobs:
             await transport.close();
           }
           NODE
+      - name: Discover official ArgueFun MCP tools (public reads only)
+        run: npm run arguefun -- tools
